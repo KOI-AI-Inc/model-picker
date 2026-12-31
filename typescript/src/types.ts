@@ -102,9 +102,9 @@ export interface Decision {
 
 export interface PickOptions {
   /** What the agent is for overall. */
-  goal?: string;
+  goal?: string | null;
   /** The specific step, if picking per task. Omit to pick once per agent. */
-  task?: string;
+  task?: string | null;
   /** 1-5 or "low" / "medium" / "high"; skips difficulty analysis when given. */
   complexity?: number | string | null;
   /** Capabilities the model must have. */

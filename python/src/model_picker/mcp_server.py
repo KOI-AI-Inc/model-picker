@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from typing import Optional
+import sys
+from typing import Optional, Union
 
 
 def build_server(config_path: Optional[str] = None):
@@ -22,18 +23,18 @@ def build_server(config_path: Optional[str] = None):
 
     @server.tool()
     def pick_model(
-        goal: str = "",
-        task: str = "",
-        complexity: Optional[str] = None,
+        goal: Optional[str] = None,
+        task: Optional[str] = None,
+        complexity: Union[int, float, str, None] = None,
         needs: Optional[list[str]] = None,
-        input_tokens: Optional[int] = None,
-        output_tokens: Optional[int] = None,
-        min_quality: Optional[int] = None,
+        input_tokens: Union[int, float, None] = None,
+        output_tokens: Union[int, float, None] = None,
+        min_quality: Union[int, float, None] = None,
     ) -> dict:
         """Pick the most cost-efficient allowed model that is good enough for the work.
 
         goal: what the agent is for overall. task: the specific step (optional).
-        complexity: optional "low" / "medium" / "high" or "1"-"5" if you already know it.
+        complexity: optional 1-5 or "low" / "medium" / "high", if you already know it.
         needs: required capabilities, any of "tools", "vision", "json".
         input_tokens / output_tokens: expected size of one call.
         min_quality: quality-tier floor, 1-5.
@@ -59,7 +60,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Model picker MCP server (stdio)")
     parser.add_argument("--config", help="Path to the allowed-models config (default: $MODEL_PICKER_CONFIG or ./model-picker.yaml)")
     args = parser.parse_args()
-    build_server(args.config).run()
+    from .types import ModelPickerError
+
+    try:
+        server = build_server(args.config)
+    except ModelPickerError as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(1)
+    except ImportError:
+        print('error: the MCP server needs the "mcp" package: pip install "model-picker[mcp]"', file=sys.stderr)
+        sys.exit(1)
+    server.run()
 
 
 if __name__ == "__main__":

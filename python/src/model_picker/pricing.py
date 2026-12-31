@@ -7,13 +7,19 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ._http import request_json
+from ._util import as_int, is_num, to_price
+from .types import CAPABILITIES
+
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+CLOCK_SKEW_SECONDS = 300
+MAX_RESPONSE_BYTES = 64_000_000
 
 
 @dataclass
@@ -37,25 +43,43 @@ def default_cache_path() -> Path:
 
 
 def _fetch_openrouter(timeout: float) -> Any:
-    req = urllib.request.Request(OPENROUTER_MODELS_URL, headers={"User-Agent": "model-picker"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return request_json(OPENROUTER_MODELS_URL, timeout=timeout, max_bytes=MAX_RESPONSE_BYTES)
+
+
+def _entry(prompt: Any, completion: Any, context_length: Any, capabilities: Any) -> Optional[dict]:
+    """One validated price entry, or None if the prices are unusable. Shared by the live and cache paths."""
+    prompt, completion = to_price(prompt), to_price(completion)
+    if prompt is None or completion is None:
+        return None
+    ctx = as_int(context_length)
+    caps = capabilities if isinstance(capabilities, list) else []
+    return {
+        "prompt": prompt,
+        "completion": completion,
+        "context_length": ctx if ctx is not None and ctx > 0 else None,
+        "capabilities": [c for c in CAPABILITIES if any(isinstance(x, str) and x == c for x in caps)],
+    }
 
 
 def parse_openrouter_models(payload: Any) -> dict[str, dict]:
-    """Trim OpenRouter's /models response to what the picker needs."""
+    """Trim OpenRouter's /models response to what the picker needs.
+
+    The response is untrusted: anything malformed is skipped rather than trusted or allowed to crash a pick.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        raise ValueError("unexpected response shape from OpenRouter")
     out: dict[str, dict] = {}
     for m in payload["data"]:
-        pricing = m.get("pricing") or {}
-        try:
-            prompt = float(pricing["prompt"])
-            completion = float(pricing["completion"])
-        except (KeyError, TypeError, ValueError):
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str) or m["id"] == "":
             continue
-        if prompt < 0 or completion < 0:  # OpenRouter uses -1 for variable-price routers
+        pricing = m.get("pricing")
+        if not isinstance(pricing, dict):
             continue
-        params = m.get("supported_parameters") or []
-        inputs = (m.get("architecture") or {}).get("input_modalities") or []
+        params = m.get("supported_parameters")
+        params = params if isinstance(params, list) else []
+        arch = m.get("architecture")
+        inputs = arch.get("input_modalities") if isinstance(arch, dict) else None
+        inputs = inputs if isinstance(inputs, list) else []
         caps = []
         if "tools" in params:
             caps.append("tools")
@@ -63,12 +87,10 @@ def parse_openrouter_models(payload: Any) -> dict[str, dict]:
             caps.append("vision")
         if "response_format" in params or "structured_outputs" in params:
             caps.append("json")
-        out[m["id"]] = {
-            "prompt": prompt,
-            "completion": completion,
-            "context_length": m.get("context_length"),
-            "capabilities": caps,
-        }
+        # OpenRouter uses -1 for variable-price routers; to_price rejects negatives
+        entry = _entry(pricing.get("prompt"), pricing.get("completion"), m.get("context_length"), caps)
+        if entry is not None:
+            out[m["id"]] = entry
     return out
 
 
@@ -105,15 +127,23 @@ class OpenRouterPrices:
         self._fetcher = fetcher or (lambda: _fetch_openrouter(timeout))
         self._clock = clock
         self._memo: Optional[tuple[float, PriceTable]] = None
+        self._lock = threading.Lock()
 
     def _read_cache(self) -> Optional[dict]:
+        """The cache file with invalid entries dropped, or None if it is missing, corrupt or empty."""
         try:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
-            if isinstance(data.get("fetched_at"), (int, float)) and isinstance(data.get("models"), dict):
-                return data
-        except (OSError, ValueError, AttributeError):
-            pass
-        return None
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict) or not is_num(data.get("fetched_at")) or not isinstance(data.get("models"), dict):
+            return None
+        models = {}
+        for mid, v in data["models"].items():
+            if isinstance(v, dict):
+                entry = _entry(v.get("prompt"), v.get("completion"), v.get("context_length"), v.get("capabilities"))
+                if entry is not None:
+                    models[mid] = entry
+        return {"fetched_at": data["fetched_at"], "models": models} if models else None
 
     def _write_cache(self, data: dict) -> None:
         try:
@@ -124,13 +154,21 @@ class OpenRouterPrices:
         except OSError:
             pass  # an unwritable cache only costs a refetch
 
+    def _fresh(self, fetched_at: float, now: float) -> bool:
+        # A timestamp from the future (clock change, tampered file) must not keep prices alive forever.
+        return fetched_at <= now + CLOCK_SKEW_SECONDS and now - fetched_at < self.ttl_seconds
+
     def get(self, refresh: bool = False) -> PriceTable:
+        with self._lock:  # one fetch at a time, however many threads are picking
+            return self._get(refresh)
+
+    def _get(self, refresh: bool) -> PriceTable:
         now = self._clock()
-        if not refresh and self._memo and now - self._memo[0] < self.ttl_seconds:
+        if not refresh and self._memo and self._fresh(self._memo[0], now):
             return self._memo[1]
 
         cached = self._read_cache()
-        if not refresh and cached and now - cached["fetched_at"] < self.ttl_seconds:
+        if not refresh and cached and self._fresh(cached["fetched_at"], now):
             table = PriceTable(_to_infos(cached["models"]), "cache")
             self._memo = (cached["fetched_at"], table)
             return table
@@ -141,7 +179,7 @@ class OpenRouterPrices:
                 raise ValueError("OpenRouter returned no priced models")
         except Exception as e:  # network, HTTP or shape errors all mean "no live prices"
             if cached:
-                age_h = (now - cached["fetched_at"]) / 3600
+                age_h = max(0.0, now - cached["fetched_at"]) / 3600
                 return PriceTable(
                     _to_infos(cached["models"]),
                     "stale-cache",

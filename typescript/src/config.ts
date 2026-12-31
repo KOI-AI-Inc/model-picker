@@ -2,7 +2,8 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { extname } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parseDocument } from "yaml";
+import { MAX_PRICE, asInt, isNum, own, toPrice } from "./util.js";
 import { CAPABILITIES, ConfigError, type Capability, type Config, type ModelSpec, type Settings } from "./types.js";
 
 export const CONFIG_ENV = "MODEL_PICKER_CONFIG";
@@ -16,7 +17,7 @@ const KEY_ENVS: Record<string, string> = {
 
 export function defaultApiKeyEnv(provider: string, access: string): string {
   if (access === "openrouter") return "OPENROUTER_API_KEY";
-  return KEY_ENVS[provider] ?? provider.toUpperCase().replaceAll("-", "_") + "_API_KEY";
+  return own(KEY_ENVS, provider) ?? provider.toUpperCase().replaceAll("-", "_") + "_API_KEY";
 }
 
 /** Explicit path, then $MODEL_PICKER_CONFIG, then model-picker.{yaml,yml,json} in the cwd. */
@@ -48,6 +49,19 @@ export function loadConfig(path?: string | null): Config {
   return parseConfig(raw);
 }
 
+/** Strict YAML: warnings (unknown tags, odd directives) are errors, and repeated keys are rejected by the parser. */
+function parseYaml(text: string): unknown {
+  const doc = parseDocument(text, { version: "1.2", schema: "core", merge: true, uniqueKeys: true, prettyErrors: true });
+  const problem = doc.errors[0] ?? doc.warnings[0];
+  if (problem) throw new Error(problem.message);
+  return doc.toJS({ maxAliasCount: 100 });
+}
+
+const ID = /^[\x21-\x7e]{1,200}$/; // printable ASCII, no spaces
+const ENV = /^[A-Za-z_][A-Za-z0-9_]{0,199}$/;
+const PROVIDER = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const URL_RE = /^https?:\/\/[\x21-\x7e]{1,2000}$/;
+
 type Obj = Record<string, any>;
 
 const parsed = new WeakSet<object>();
@@ -58,8 +72,14 @@ function check(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new ConfigError(msg);
 }
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const isInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
-const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isInt = (v: unknown): v is number => asInt(v) !== null;
+
+/** An optional mapping: missing or null means empty; any other non-mapping is an error. */
+function mapping(v: unknown, where: string): Obj {
+  if (v === null || v === undefined) return {};
+  check(isObj(v), `${where} must be a mapping`);
+  return v;
+}
 
 function onlyKeys(obj: Obj, allowed: string[], where: string): void {
   const extra = Object.keys(obj).filter((k) => !allowed.includes(k)).sort();
@@ -77,11 +97,9 @@ export function parseConfig(raw: unknown): Config {
   onlyKeys(raw, ["version", "settings", "models"], "config");
   check((raw.version ?? 1) === 1, "Unsupported config version (expected 1)");
 
-  const s = raw.settings ?? {};
-  check(isObj(s), "settings must be a mapping");
+  const s = mapping(raw.settings, "settings");
   onlyKeys(s, ["min_quality", "strict_quality", "price_cache_ttl_hours", "price_cache_path", "classifier"], "settings");
-  const c = s.classifier ?? {};
-  check(isObj(c), "settings.classifier must be a mapping");
+  const c = mapping(s.classifier, "settings.classifier");
   onlyKeys(c, ["enabled", "model", "confidence_threshold", "timeout_seconds"], "settings.classifier");
 
   const settings: Settings = {
@@ -119,7 +137,7 @@ export function parseConfig(raw: unknown): Config {
       where,
     );
     const id = m.id;
-    check(typeof id === "string" && id !== "", `${where}.id must be a non-empty string`);
+    check(typeof id === "string" && ID.test(id), `${where}.id must be a model id (printable characters, no spaces)`);
     where = `model '${id}'`;
     check(!seen.has(id), `${where} is listed twice`);
     seen.add(id);
@@ -130,10 +148,11 @@ export function parseConfig(raw: unknown): Config {
     if (provider === null && access === "openrouter" && id.includes("/")) provider = id.slice(0, id.indexOf("/"));
     check(typeof provider === "string" && provider !== "", `${where}: provider is required`);
     provider = provider.toLowerCase();
+    check(PROVIDER.test(provider), `${where}: provider must be a short name such as 'anthropic' (letters, digits, . _ -)`);
 
     check(isInt(m.quality) && m.quality >= 1 && m.quality <= 5, `${where}: quality must be an integer 1-5`);
     const orid = m.openrouter_id ?? null;
-    check(orid === null || typeof orid === "string", `${where}: openrouter_id must be a string`);
+    check(orid === null || (typeof orid === "string" && ID.test(orid)), `${where}: openrouter_id must be a model id (printable characters, no spaces)`);
 
     const fp = m.fallback_pricing ?? null;
     let fin: number | null = null;
@@ -142,8 +161,8 @@ export function parseConfig(raw: unknown): Config {
       check(isObj(fp), `${where}: fallback_pricing must be a mapping`);
       onlyKeys(fp, ["input_per_mtok", "output_per_mtok"], `${where}.fallback_pricing`);
       check(
-        isNum(fp.input_per_mtok) && fp.input_per_mtok >= 0 && isNum(fp.output_per_mtok) && fp.output_per_mtok >= 0,
-        `${where}: fallback_pricing needs input_per_mtok and output_per_mtok (USD per million tokens, >= 0)`,
+        isNum(fp.input_per_mtok) && isNum(fp.output_per_mtok) && toPrice(fp.input_per_mtok) !== null && toPrice(fp.output_per_mtok) !== null,
+        `${where}: fallback_pricing needs input_per_mtok and output_per_mtok (USD per million tokens, 0 to ${MAX_PRICE})`,
       );
       fin = fp.input_per_mtok;
       fout = fp.output_per_mtok;
@@ -163,9 +182,9 @@ export function parseConfig(raw: unknown): Config {
     const ctx = m.context_window ?? null;
     check(ctx === null || (isInt(ctx) && ctx > 0), `${where}: context_window must be a positive integer`);
     const keyEnv = m.api_key_env ?? null;
-    check(keyEnv === null || (typeof keyEnv === "string" && keyEnv !== ""), `${where}: api_key_env must be a string`);
+    check(keyEnv === null || (typeof keyEnv === "string" && ENV.test(keyEnv)), `${where}: api_key_env must be an environment variable name`);
     const baseUrl = m.base_url ?? null;
-    check(baseUrl === null || typeof baseUrl === "string", `${where}: base_url must be a string`);
+    check(baseUrl === null || (typeof baseUrl === "string" && URL_RE.test(baseUrl)), `${where}: base_url must start with http:// or https://`);
 
     models.push({
       id,

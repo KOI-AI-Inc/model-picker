@@ -2,9 +2,12 @@
 
 import { readFileSync } from "node:fs";
 import type { Capability } from "./types.js";
+import { asInt, asciiStrip, clip, digitsToInt, isBlank, own } from "./util.js";
 
 export const DEFAULT_INPUT_TOKENS = 2000;
 export const DEFAULT_OUTPUT_TOKENS = 1000;
+/** Per field; bounds the work a huge goal or task can cause. */
+export const MAX_ANALYSED_CHARS = 20_000;
 const COMPLEXITY_NAMES: Record<string, number> = { low: 1, medium: 3, high: 5 };
 
 interface Rules {
@@ -55,15 +58,17 @@ export function clamp(n: number, lo = 1, hi = 5): number {
 }
 
 /** Accept 1-5 or 'low' / 'medium' / 'high'. */
-export function parseComplexity(value: number | string | null | undefined): number | null {
+export function parseComplexity(value: unknown): number | null {
   if (value === null || value === undefined) return null;
-  let v: number | string = value;
+  let v: unknown = value;
   if (typeof v === "string") {
-    const s = v.trim().toLowerCase();
-    if (s in COMPLEXITY_NAMES) return COMPLEXITY_NAMES[s];
-    if (/^\d+$/.test(s)) v = Number.parseInt(s, 10);
+    const s = asciiStrip(v).toLowerCase();
+    const named = own(COMPLEXITY_NAMES, s);
+    if (named !== undefined) return named;
+    v = digitsToInt(s);
   }
-  if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 5) return v;
+  const n = asInt(v);
+  if (n !== null && n >= 1 && n <= 5) return n;
   throw new TypeError("complexity must be 1-5 or one of: low, medium, high");
 }
 
@@ -76,10 +81,13 @@ export function parseComplexity(value: number | string | null | undefined): numb
  */
 export function analyzeRules(goal: string, task = ""): RuleResult {
   const rules = loadRules();
-  const goalL = (goal ?? "").toLowerCase();
-  const taskL = (task ?? "").toLowerCase();
-  const focus = taskL.trim() ? taskL : goalL;
+  goal ??= "";
+  task ??= "";
   const signals: string[] = [];
+  const clipped = [["goal", goal], ["task", task]].filter(([, s]) => s.length > MAX_ANALYSED_CHARS).map(([name]) => name);
+  const goalL = clip(goal, MAX_ANALYSED_CHARS).toLowerCase();
+  const taskL = clip(task, MAX_ANALYSED_CHARS).toLowerCase();
+  const focus = isBlank(taskL) ? goalL : taskL;
 
   let best: Rules["categories"][number] | null = null;
   let bestHits: string[] = [];
@@ -123,6 +131,8 @@ export function analyzeRules(goal: string, task = ""): RuleResult {
   if (up.length || down.length) score += conf.modifier_matched;
   if (up.length) signals.push(`harder: ${up.join(", ")}`);
   if (down.length) signals.push(`easier: ${down.join(", ")}`);
+
+  if (clipped.length) signals.push(`only the first ${MAX_ANALYSED_CHARS} characters of the ${clipped.join(" and ")} were analysed`);
 
   return {
     category: best ? best.name : null,

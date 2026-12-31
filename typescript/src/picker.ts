@@ -18,6 +18,7 @@ import {
   type PickOptions,
   type TaskAnalysis,
 } from "./types.js";
+import { asInt, isBlank } from "./util.js";
 
 interface Resolved {
   spec: ModelSpec;
@@ -76,21 +77,31 @@ export class ModelPicker {
   }
 
   async pick(opts: PickOptions): Promise<Decision> {
+    if (typeof opts !== "object" || opts === null) throw new TypeError("pick() takes an options object");
     const goal = opts.goal ?? "";
     const task = opts.task ?? "";
-    if (!goal.trim() && !task.trim()) throw new TypeError("pick() needs a goal, a task, or both");
+    if (typeof goal !== "string" || typeof task !== "string") throw new TypeError("goal and task must be strings");
+    if (isBlank(goal) && isBlank(task)) throw new TypeError("pick() needs a goal, a task, or both");
     const hint = parseComplexity(opts.complexity);
-    const needs = [...(opts.needs ?? [])];
-    for (const n of needs) {
-      if (!isCap(n)) throw new TypeError(`unknown capability '${n}' (allowed: ${CAPABILITIES.join(", ")})`);
+    const needsIn: unknown = opts.needs ?? [];
+    if (!Array.isArray(needsIn)) throw new TypeError("needs must be a list of capabilities");
+    for (const n of needsIn) {
+      if (typeof n !== "string" || !isCap(n)) {
+        throw new TypeError(`unknown capability ${JSON.stringify(n)} (allowed: ${CAPABILITIES.join(", ")})`);
+      }
     }
+    const needs = needsIn as Capability[];
+    const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
     for (const name of ["input_tokens", "output_tokens"] as const) {
       const v = opts[name];
-      if (v != null && (!Number.isInteger(v) || v < 0)) throw new TypeError(`${name} must be a non-negative integer`);
+      if (v == null) continue;
+      tokens[name] = asInt(v);
+      if (tokens[name] === null || tokens[name]! < 0) throw new TypeError(`${name} must be a non-negative integer`);
     }
-    const minQuality = opts.min_quality ?? null;
-    if (minQuality !== null && (!Number.isInteger(minQuality) || minQuality < 1 || minQuality > 5)) {
-      throw new TypeError("min_quality must be an integer 1-5");
+    let minQuality: number | null = null;
+    if (opts.min_quality != null) {
+      minQuality = asInt(opts.min_quality);
+      if (minQuality === null || minQuality < 1 || minQuality > 5) throw new TypeError("min_quality must be an integer 1-5");
     }
 
     const settings = this.config.settings;
@@ -136,8 +147,8 @@ export class ModelPicker {
       complexity: level,
       required_quality: Math.max(level, settings.min_quality, minQuality ?? 1),
       capabilities: caps,
-      input_tokens: opts.input_tokens ?? DEFAULT_INPUT_TOKENS,
-      output_tokens: opts.output_tokens ?? DEFAULT_OUTPUT_TOKENS,
+      input_tokens: tokens.input_tokens ?? DEFAULT_INPUT_TOKENS,
+      output_tokens: tokens.output_tokens ?? DEFAULT_OUTPUT_TOKENS,
       confidence,
       method,
       signals,
@@ -209,11 +220,14 @@ export class ModelPicker {
     }
     try {
       const raw = (await call()) as { category?: unknown; complexity?: unknown; capabilities?: unknown };
-      if (typeof raw?.complexity !== "number" || !Number.isInteger(raw.complexity)) throw new Error("complexity must be an integer");
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("classifier must return an object");
+      const level = asInt(raw.complexity);
+      if (level === null) throw new Error("complexity must be an integer");
+      const given: unknown[] = Array.isArray(raw.capabilities) ? raw.capabilities : [];
       const result = {
         category: typeof raw.category === "string" && categoryNames().includes(raw.category) ? raw.category : null,
-        complexity: clamp(raw.complexity),
-        capabilities: (Array.isArray(raw.capabilities) ? raw.capabilities : []).filter(isCap),
+        complexity: clamp(level),
+        capabilities: CAPABILITIES.filter((c) => given.includes(c)),
       };
       return { result, note: `classified by ${name}: complexity ${result.complexity}` };
     } catch (e) {

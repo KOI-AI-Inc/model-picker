@@ -9,8 +9,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
+from ._util import as_int, ascii_strip, clip, digits_to_int, is_blank
+
 DEFAULT_INPUT_TOKENS = 2000
 DEFAULT_OUTPUT_TOKENS = 1000
+MAX_ANALYSED_CHARS = 20_000  # per field; bounds the work a huge goal or task can cause
 COMPLEXITY_NAMES = {"low": 1, "medium": 3, "high": 5}
 
 
@@ -52,13 +55,13 @@ def parse_complexity(value) -> Optional[int]:
     if value is None:
         return None
     if isinstance(value, str):
-        v = value.strip().lower()
+        v = ascii_strip(value).lower()
         if v in COMPLEXITY_NAMES:
             return COMPLEXITY_NAMES[v]
-        if v.isdigit():
-            value = int(v)
-    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5:
-        return value
+        value = digits_to_int(v)
+    n = as_int(value)
+    if n is not None and 1 <= n <= 5:
+        return n
     raise ValueError("complexity must be 1-5 or one of: low, medium, high")
 
 
@@ -70,9 +73,11 @@ def analyze_rules(goal: str, task: str = "") -> RuleResult:
     send its easy steps to a cheap model.
     """
     rules = load_rules()
-    goal_l, task_l = (goal or "").lower(), (task or "").lower()
-    focus = task_l if task_l.strip() else goal_l
+    goal, task = goal or "", task or ""
     signals: list[str] = []
+    clipped = [name for name, s in (("goal", goal), ("task", task)) if clip(s, MAX_ANALYSED_CHARS) != s]
+    goal_l, task_l = clip(goal, MAX_ANALYSED_CHARS).lower(), clip(task, MAX_ANALYSED_CHARS).lower()
+    focus = goal_l if is_blank(task_l) else task_l
 
     best, best_score, second_score = None, 0, 0
     for cat in rules["categories"]:
@@ -109,6 +114,9 @@ def analyze_rules(goal: str, task: str = "") -> RuleResult:
         signals.append(f"harder: {', '.join(up)}")
     if down:
         signals.append(f"easier: {', '.join(down)}")
+
+    if clipped:
+        signals.append(f"only the first {MAX_ANALYSED_CHARS} characters of the {' and '.join(clipped)} were analysed")
 
     return RuleResult(
         category=best["name"] if best else None,

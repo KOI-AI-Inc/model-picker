@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.request
 from typing import Any, Optional
 
+from ._http import request_json
+from ._util import as_int
 from .analyzer import category_names
 from .types import OPENROUTER_BASE_URL, ModelSpec
 
@@ -50,26 +51,24 @@ def parse_reply(text: str) -> dict:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("classifier reply had no JSON object")
-    data = json.loads(text[start : end + 1])
-    complexity = data.get("complexity")
-    if not isinstance(complexity, int) or isinstance(complexity, bool) or not 1 <= complexity <= 5:
+    try:
+        data = json.loads(text[start : end + 1])
+    except ValueError as e:
+        raise ValueError(f"classifier reply was not valid JSON: {e}") from None
+    if not isinstance(data, dict):
+        raise ValueError("classifier reply had no JSON object")
+    complexity = as_int(data.get("complexity"))
+    if complexity is None or not 1 <= complexity <= 5:
         raise ValueError("classifier reply had no valid complexity")
     category = data.get("category")
-    if category not in category_names():
+    if not isinstance(category, str) or category not in category_names():
         category = None
     caps = [c for c in ("tools", "vision", "json") if data.get(f"needs_{c}") is True]
     return {"category": category, "complexity": complexity, "capabilities": caps}
 
 
 def _post(url: str, headers: dict, body: dict, timeout: float) -> Any:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": "model-picker", **headers},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    return request_json(url, headers=headers, body=body, timeout=timeout, max_bytes=1_000_000)
 
 
 def classify_with_model(spec: ModelSpec, goal: str, task: str, timeout: float = 15.0) -> dict:
@@ -100,5 +99,7 @@ def classify_with_model(spec: ModelSpec, goal: str, task: str, timeout: float = 
             {"model": spec.id, "messages": [{"role": "user", "content": prompt}]},
             timeout,
         )
-        text = data["choices"][0]["message"]["content"] or ""
+        text = data["choices"][0]["message"]["content"]
+    if not isinstance(text, str):
+        raise ValueError("classifier reply had no text")
     return parse_reply(text)

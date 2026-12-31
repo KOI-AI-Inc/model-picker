@@ -4,7 +4,9 @@
  */
 
 import { categoryNames } from "./analyzer.js";
+import { requestJson } from "./http.js";
 import { OPENROUTER_BASE_URL, type Capability, type ModelSpec } from "./types.js";
+import { asInt, own } from "./util.js";
 
 const OPENAI_COMPATIBLE: Record<string, string> = {
   openai: "https://api.openai.com/v1",
@@ -20,7 +22,7 @@ export function apiKeyFor(spec: Pick<ModelSpec, "api_key_env">): string | null {
 /** True if we know how to reach this model and its API key is set. */
 export function canClassify(spec: ModelSpec): boolean {
   if (!apiKeyFor(spec)) return false;
-  return spec.access === "openrouter" || spec.provider === "anthropic" || spec.provider in OPENAI_COMPATIBLE || !!spec.base_url;
+  return spec.access === "openrouter" || spec.provider === "anthropic" || own(OPENAI_COMPATIBLE, spec.provider) !== undefined || !!spec.base_url;
 }
 
 export function buildPrompt(goal: string, task: string): string {
@@ -40,25 +42,22 @@ export function parseReply(text: string): { category: string | null; complexity:
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("classifier reply had no JSON object");
-  const data = JSON.parse(text.slice(start, end + 1));
-  const complexity = data.complexity;
-  if (typeof complexity !== "number" || !Number.isInteger(complexity) || complexity < 1 || complexity > 5) {
-    throw new Error("classifier reply had no valid complexity");
+  let data: any;
+  try {
+    data = JSON.parse(text.slice(start, end + 1));
+  } catch (e) {
+    throw new Error(`classifier reply was not valid JSON: ${(e as Error).message}`);
   }
-  const category = categoryNames().includes(data.category) ? (data.category as string) : null;
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw new Error("classifier reply had no JSON object");
+  const complexity = asInt(data.complexity);
+  if (complexity === null || complexity < 1 || complexity > 5) throw new Error("classifier reply had no valid complexity");
+  const category = typeof data.category === "string" && categoryNames().includes(data.category) ? (data.category as string) : null;
   const capabilities = (["tools", "vision", "json"] as const).filter((c) => data[`needs_${c}`] === true);
   return { category, complexity, capabilities };
 }
 
-async function post(url: string, headers: Record<string, string>, body: unknown, timeoutSeconds: number): Promise<any> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "model-picker", ...headers },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutSeconds * 1000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+function post(url: string, headers: Record<string, string>, body: unknown, timeoutSeconds: number): Promise<any> {
+  return requestJson(url, { headers, body, timeoutMs: timeoutSeconds * 1000, maxBytes: 1_000_000 });
 }
 
 /** Ask `spec` to classify the work. Throws on any failure. */
@@ -66,7 +65,7 @@ export async function classifyWithModel(spec: ModelSpec, goal: string, task: str
   const key = apiKeyFor(spec);
   if (!key) throw new Error(`$${spec.api_key_env} is not set`);
   const prompt = buildPrompt(goal, task);
-  let text: string;
+  let text: unknown;
 
   if (spec.access === "direct" && spec.provider === "anthropic" && !spec.base_url) {
     const data = await post(
@@ -78,7 +77,7 @@ export async function classifyWithModel(spec: ModelSpec, goal: string, task: str
     text = (data.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text ?? "").join("");
   } else {
     const base =
-      spec.access === "openrouter" ? spec.base_url || OPENROUTER_BASE_URL : spec.base_url || OPENAI_COMPATIBLE[spec.provider];
+      spec.access === "openrouter" ? spec.base_url || OPENROUTER_BASE_URL : spec.base_url || own(OPENAI_COMPATIBLE, spec.provider);
     if (!base) throw new Error(`no known endpoint for provider '${spec.provider}'; set base_url`);
     const data = await post(
       base.replace(/\/+$/, "") + "/chat/completions",
@@ -86,7 +85,8 @@ export async function classifyWithModel(spec: ModelSpec, goal: string, task: str
       { model: spec.id, messages: [{ role: "user", content: prompt }] },
       timeoutSeconds,
     );
-    text = data.choices[0].message.content ?? "";
+    text = data.choices[0].message.content;
   }
+  if (typeof text !== "string") throw new Error("classifier reply had no text");
   return parseReply(text);
 }

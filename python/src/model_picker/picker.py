@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Optional, Union
 
+from ._util import as_int, is_blank
 from .analyzer import DEFAULT_INPUT_TOKENS, DEFAULT_OUTPUT_TOKENS, analyze_rules, category_names, clamp, parse_complexity
 from .classifier import can_classify, classify_with_model
 from .config import load_config, parse_config
@@ -89,18 +90,31 @@ class ModelPicker:
         min_quality:   quality-tier floor (1-5) for this call.
         use_classifier: False forces rules-only; default follows the config.
         """
-        if not (goal or "").strip() and not (task or "").strip():
+        goal = "" if goal is None else goal
+        task = "" if task is None else task
+        if not isinstance(goal, str) or not isinstance(task, str):
+            raise ValueError("goal and task must be strings")
+        if is_blank(goal) and is_blank(task):
             raise ValueError("pick() needs a goal, a task, or both")
         hint = parse_complexity(complexity)
-        needs = list(needs or [])
+        if needs is None:
+            needs = []
+        if not isinstance(needs, (list, tuple)):
+            raise ValueError("needs must be a list of capabilities")
         for n in needs:
-            if n not in CAPABILITIES:
+            if not isinstance(n, str) or n not in CAPABILITIES:
                 raise ValueError(f"unknown capability {n!r} (allowed: {', '.join(CAPABILITIES)})")
+        needs = list(needs)
+        tokens = {}
         for name, v in (("input_tokens", input_tokens), ("output_tokens", output_tokens)):
-            if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
+            tokens[name] = None if v is None else as_int(v)
+            if v is not None and (tokens[name] is None or tokens[name] < 0):
                 raise ValueError(f"{name} must be a non-negative integer")
-        if min_quality is not None and (not isinstance(min_quality, int) or isinstance(min_quality, bool) or not 1 <= min_quality <= 5):
-            raise ValueError("min_quality must be an integer 1-5")
+        input_tokens, output_tokens = tokens["input_tokens"], tokens["output_tokens"]
+        if min_quality is not None:
+            min_quality = as_int(min_quality)
+            if min_quality is None or not 1 <= min_quality <= 5:
+                raise ValueError("min_quality must be an integer 1-5")
 
         settings = self.config.settings
         warnings: list[str] = []
@@ -199,13 +213,16 @@ class ModelPicker:
             name, call = spec.id, lambda: classify_with_model(spec, goal, task, timeout)
         try:
             result = call()
-            level = result["complexity"]
-            if not isinstance(level, int) or isinstance(level, bool):
+            if not isinstance(result, dict):
+                raise ValueError("classifier must return a mapping")
+            level = as_int(result.get("complexity"))
+            if level is None:
                 raise ValueError("complexity must be an integer")
+            category, caps = result.get("category"), result.get("capabilities")
             result = {
-                "category": result.get("category") if result.get("category") in category_names() else None,
+                "category": category if isinstance(category, str) and category in category_names() else None,
                 "complexity": clamp(level),
-                "capabilities": [c for c in result.get("capabilities") or [] if c in CAPABILITIES],
+                "capabilities": [c for c in CAPABILITIES if isinstance(caps, list) and any(isinstance(x, str) and x == c for x in caps)],
             }
             return result, f"classified by {name}: complexity {result['complexity']}"
         except Exception as e:

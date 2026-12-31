@@ -181,3 +181,97 @@ def test_list_models_and_async(tmp_path):
     models = picker.list_models()
     assert models[0]["model"] == "tiny" and models[0]["input_price_per_mtok"] == pytest.approx(0.05)
     assert asyncio.run(picker.apick("Classify this")).model == "tiny"
+
+
+# -- regressions found by tools/adversarial.py and tools/adversarial_e2e.py --------------
+
+def bad_price_payload(value):
+    payload = load("fixture-prices.json")
+    payload["data"][0]["pricing"]["prompt"] = value
+    return payload
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "1e400", "0x10", "1,5", "1_0", "-1", "", None, True, [], 1e308])
+def test_unusable_live_price_drops_only_that_model(tmp_path, value):
+    prices = OpenRouterPrices(cache_path=str(tmp_path / "p.json"), fetcher=lambda: bad_price_payload(value))
+    d = ModelPicker(load("fixture-config.json"), prices=prices).pick("Classify this")
+    assert d.model == "acme/small" and d.estimated_cost_usd == pytest.approx(0.0012)
+    assert any("tiny" in w for w in d.warnings)
+
+
+@pytest.mark.parametrize("payload", [None, [], "<html>", {"data": None}, {"data": [1, None, "x", {}]}])
+def test_malformed_price_response_falls_back(tmp_path, payload):
+    prices = OpenRouterPrices(cache_path=str(tmp_path / "p.json"), fetcher=lambda: payload)
+    d = ModelPicker(load("fixture-config.json"), prices=prices).pick("Classify this")
+    assert (d.model, d.price_source) == ("top", "config")
+
+
+@pytest.mark.parametrize("cache", [
+    "", "{", "[]", '{"fetched_at": 900, "models": {"acme/tiny": null}}', '{"fetched_at": 900, "models": {"acme/tiny": {}}}',
+    '{"fetched_at": 900, "models": {"acme/tiny": {"prompt": "x", "completion": 1}}}', '{"fetched_at": true, "models": {}}',
+])
+def test_corrupt_cache_is_ignored(tmp_path, cache):
+    (tmp_path / "p.json").write_text(cache)
+    prices = OpenRouterPrices(cache_path=str(tmp_path / "p.json"), fetcher=lambda: load("fixture-prices.json"), clock=lambda: 1000)
+    d = ModelPicker(load("fixture-config.json"), prices=prices).pick("Classify this")
+    assert (d.model, d.price_source) == ("tiny", "live")
+
+
+def test_cache_dated_in_the_future_is_not_trusted(tmp_path):
+    prices = OpenRouterPrices(cache_path=str(tmp_path / "p.json"), fetcher=lambda: load("fixture-prices.json"), clock=lambda: 1000)
+    prices.get()
+    data = json.loads((tmp_path / "p.json").read_text())
+    data["fetched_at"] = 10**12
+    (tmp_path / "p.json").write_text(json.dumps(data))
+    again = OpenRouterPrices(cache_path=str(tmp_path / "p.json"), fetcher=lambda: load("fixture-prices.json"), clock=lambda: 1000)
+    assert again.get().source == "live"
+
+
+@pytest.mark.parametrize("text, message", [
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3, id: c/d}\n", "repeated"),
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3}\nsettings: {strict_quality: yes}\n", "strict_quality"),
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3, context_window: 1_000_000}\n", "context_window"),
+    ("models:\n  - {id: 'a b', access: openrouter, quality: 3}\n", "model id"),
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3, base_url: 'file:///etc/passwd'}\n", "base_url"),
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3, api_key_env: 'A B'}\n", "api_key_env"),
+    ("models:\n  - !!python/object/apply:os.system ['echo pwned']\n", "parse"),
+    ("models:\n  - {id: a/b, access: openrouter, quality: 3}\n1: x\n", "keys must be strings"),
+])
+def test_strict_yaml_and_identifiers(tmp_path, text, message):
+    (tmp_path / "c.yaml").write_text(text)
+    with pytest.raises(ConfigError, match=message):
+        load_config(tmp_path / "c.yaml")
+
+
+def test_yaml_plain_words_stay_strings(tmp_path):
+    (tmp_path / "c.yaml").write_text("models:\n  - {id: no/yes, access: openrouter, quality: 3.0, strengths: [on, off]}\nsettings: {classifier: {enabled: false}}\n")
+    cfg = load_config(tmp_path / "c.yaml")
+    assert (cfg.models[0].id, cfg.models[0].provider, cfg.models[0].quality, cfg.models[0].strengths) == ("no/yes", "no", 3, ["on", "off"])
+
+
+def test_json_numbers_and_odd_inputs(tmp_path):
+    picker = fixture_picker(tmp_path)
+    assert picker.pick("Chat", complexity=3.0, input_tokens=10.0, min_quality=2.0).analysis.complexity == 3
+    for kwargs in ({"complexity": "constructor"}, {"complexity": "٣"}, {"complexity": True}, {"complexity": 2.5},
+                   {"input_tokens": 1e30}, {"needs": "tools"}, {"needs": [None]}, {"min_quality": "3"}):
+        with pytest.raises(ValueError):
+            picker.pick("x", **kwargs)
+    for goal in (5, ["code"], {}, True):
+        with pytest.raises(ValueError):
+            picker.pick(goal)
+    with pytest.raises(ValueError):
+        picker.pick("\t\n ", " ")
+
+
+def test_custom_classifier_garbage_is_contained(tmp_path):
+    for junk in (None, 5, "x", {"complexity": "4"}, {"complexity": 4.5}, {"complexity": True}):
+        d = ModelPicker(classifier_config(), prices=fixture_prices(tmp_path), classifier=lambda g, t, j=junk: j).pick("Help me")
+        assert d.analysis.method == "rules" and "failed" in d.warnings[0]
+    d = ModelPicker(classifier_config(), prices=fixture_prices(tmp_path),
+                    classifier=lambda g, t: {"complexity": 99, "capabilities": {"tools": True}, "category": "constructor"}).pick("Help me")
+    assert (d.analysis.complexity, d.analysis.capabilities, d.analysis.category) == (5, [], None)
+
+
+def test_huge_goal_is_clipped_not_scanned(tmp_path):
+    d = fixture_picker(tmp_path).pick("classify " + "x" * 3_000_000 + " architecture")
+    assert d.analysis.category == "classification" and any("first 20000" in s for s in d.analysis.signals)
