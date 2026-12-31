@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "default_complexity": 3,
+  "categories": [
+    {"name": "coding", "base_complexity": 3, "keywords": ["code", "coding", "program*", "function", "bug", "bugs", "debug*", "refactor*", "implement*", "unit test*", "api", "sql", "script", "variable*", "codebase", "python", "javascript", "typescript", "compil*", "stack trace", "pull request", "repository", "algorithm*"]},
+    {"name": "reasoning", "base_complexity": 4, "keywords": ["reason*", "analy*", "plan", "planning", "strategy", "strategic", "decide", "decision*", "evaluat*", "trade-off*", "tradeoff*", "root cause", "diagnos*", "compare", "assess*"]},
+    {"name": "math", "base_complexity": 4, "keywords": ["math*", "calculat*", "equation*", "proof", "prove", "statistic*", "probabilit*", "formula*", "numeric*"]},
+    {"name": "research", "base_complexity": 4, "keywords": ["research*", "investigat*", "literature", "synthesi*", "sources", "deep dive", "survey", "report"]},
+    {"name": "writing", "base_complexity": 3, "keywords": ["write", "draft*", "essay", "blog", "article", "email", "copy", "story", "rewrit*", "edit", "proofread*", "documentation"]},
+    {"name": "summarization", "base_complexity": 2, "keywords": ["summar*", "tl;dr", "digest", "recap", "condense", "key points"]},
+    {"name": "extraction", "base_complexity": 2, "keywords": ["extract*", "parse", "parsing", "pull out", "entities", "fields", "scrap*", "ocr"]},
+    {"name": "classification", "base_complexity": 1, "keywords": ["classif*", "categor*", "label*", "tag", "tagging", "sentiment", "route", "routing", "triage", "intent"]},
+    {"name": "translation", "base_complexity": 2, "keywords": ["translat*", "locali*"]},
+    {"name": "chat", "base_complexity": 2, "keywords": ["chat", "conversation*", "greet*", "answer questions", "faq", "small talk", "customer support"]}
+  ],
+  "complexity_up": ["complex", "complicated", "difficult", "hard", "advanced", "multi-step", "multistep", "architecture", "architect", "design", "novel", "critical", "production", "security", "secure", "legal", "medical", "financial", "compliance", "thorough*", "comprehensive", "in-depth", "rigorous", "end-to-end", "large-scale", "distributed", "concurren*", "optimi*", "ambiguous", "nuanced", "expert"],
+  "complexity_down": ["simple", "simply", "quick", "quickly", "basic", "short", "brief", "trivial", "easy", "small", "minor", "typo", "rename", "format", "formatting", "lookup", "look up", "one-line*", "single", "straightforward", "boilerplate"],
+  "capabilities": {
+    "tools": ["tool", "tools", "function call*", "call an api", "call apis", "web search", "search the web", "browse*", "run commands", "query the database", "mcp"],
+    "vision": ["image*", "screenshot*", "photo*", "picture*", "diagram*", "scanned"],
+    "json": ["json", "structured output*", "schema"]
+  },
+  "confidence": {"base": 30, "category_matched": 30, "clear_winner": 20, "modifier_matched": 20}
+}

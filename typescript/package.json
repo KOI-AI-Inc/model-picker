@@ -1,0 +1,40 @@
+{
+  "name": "model-picker",
+  "version": "0.1.0",
+  "description": "Lightweight model picker for agents: the cheapest allowed model that is good enough for the work.",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {"types": "./dist/src/index.d.ts", "default": "./dist/src/index.js"},
+    "./adapters": {"types": "./dist/src/adapters/index.d.ts", "default": "./dist/src/adapters/index.js"},
+    "./adapters/langchain": {"types": "./dist/src/adapters/langchain.d.ts", "default": "./dist/src/adapters/langchain.js"},
+    "./adapters/adk": {"types": "./dist/src/adapters/adk.d.ts", "default": "./dist/src/adapters/adk.js"}
+  },
+  "bin": {"model-picker-mcp": "dist/src/mcp-server.js"},
+  "files": ["dist/src"],
+  "engines": {"node": ">=18"},
+  "scripts": {
+    "build": "tsc && cp src/rules.json dist/src/rules.json",
+    "test": "npm run build && node --test dist/test/"
+  },
+  "dependencies": {"yaml": "^2.5.0"},
+  "peerDependencies": {
+    "@modelcontextprotocol/sdk": "^1.10.0",
+    "zod": "^3.23.0 || ^4.0.0",
+    "@langchain/openai": "*",
+    "langchain": "*"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/sdk": {"optional": true},
+    "zod": {"optional": true},
+    "@langchain/openai": {"optional": true},
+    "langchain": {"optional": true}
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.10.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0",
+    "zod": "^3.23.0"
+  }
+}

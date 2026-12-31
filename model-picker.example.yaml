@@ -1,0 +1,52 @@
+# Allowed models for the organization. Copy to model-picker.yaml and edit.
+# Prices, context windows and capabilities are fetched live from OpenRouter;
+# quality tiers are yours to set.
+version: 1
+
+settings:
+  min_quality: 1              # never pick below this tier (1-5)
+  strict_quality: false       # true = error instead of best-effort when no model meets the bar
+  price_cache_ttl_hours: 24   # how long fetched prices are reused
+  classifier:
+    enabled: true             # LLM fallback when the rules are not confident
+    model: null               # null = cheapest allowed model with an API key set
+    confidence_threshold: 0.65
+    timeout_seconds: 15
+
+models:
+  # Called directly at the provider; openrouter_id is used only to look up prices.
+  - id: claude-haiku-5-5
+    provider: anthropic
+    access: direct
+    openrouter_id: anthropic/claude-haiku-5.5
+    quality: 2
+    strengths: [classification, extraction, summarization]
+    fallback_pricing: {input_per_mtok: 0.10, output_per_mtok: 0.50}   # used if OpenRouter and the cache are both unavailable
+
+  - id: claude-sonnet-5-6
+    provider: anthropic
+    access: direct
+    openrouter_id: anthropic/claude-sonnet-5.6
+    quality: 4
+    strengths: [coding, writing]
+
+  - id: claude-opus-5-6
+    provider: anthropic
+    access: direct
+    openrouter_id: anthropic/claude-opus-5.6
+    quality: 5
+
+  # Called through OpenRouter; the id is the OpenRouter id.
+  - id: openai/gpt-5.6-luna
+    access: openrouter
+    quality: 2
+
+  - id: google/gemini-3.5-flash
+    access: openrouter
+    quality: 3
+    strengths: [summarization, translation]
+
+  - id: openai/gpt-5.6-terra
+    access: openrouter
+    quality: 4
+    strengths: [reasoning, math]

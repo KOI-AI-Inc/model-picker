@@ -1,0 +1,23 @@
+[
+  {"goal": "Triage inbound support tickets", "task": "Classify the sentiment of this ticket"},
+  {"goal": "Triage inbound support tickets"},
+  {"goal": "Build a production payments service", "task": "Rename a variable and fix a typo"},
+  {"goal": "Build a production payments service", "task": "Design the architecture for a distributed, secure ledger and implement it"},
+  {"goal": "", "task": "Write a Python function to parse a CSV file"},
+  {"goal": "Help me", "task": "Do the thing"},
+  {"goal": "Summarize this quarterly report in a short digest"},
+  {"goal": "Research assistant", "task": "Investigate the literature on battery chemistry and write a comprehensive, rigorous report"},
+  {"goal": "Extract fields from scanned invoices as JSON"},
+  {"goal": "Web agent", "task": "Search the web and call tools to compare three laptops"},
+  {"goal": "Translate product copy to French"},
+  {"goal": "Prove the theorem", "task": "Give a rigorous proof that the algorithm is optimal"},
+  {"goal": "Chat with customers", "complexity": "high"},
+  {"goal": "Chat with customers", "complexity": 1, "needs": ["vision"]},
+  {"goal": "Summarize a long document", "input_tokens": 150000, "output_tokens": 2000},
+  {"goal": "Summarize a huge archive", "input_tokens": 2000000},
+  {"goal": "Label this", "min_quality": 4},
+  {"goal": "Debug a hard concurrency bug in our TypeScript API", "needs": ["tools"]},
+  {"goal": "Look at this screenshot and describe the diagram"},
+  {"goal": "Plan our go-to-market strategy and evaluate the trade-offs"},
+  {"goal": "Classify the intent", "input_tokens": 20000}
+]

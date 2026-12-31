@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "settings": {"classifier": {"enabled": false}},
+  "models": [
+    {"id": "tiny", "provider": "acme", "access": "direct", "openrouter_id": "acme/tiny", "quality": 1, "strengths": ["classification"]},
+    {"id": "acme/small", "access": "openrouter", "quality": 2, "strengths": ["summarization", "extraction"]},
+    {"id": "mid", "provider": "beta", "access": "direct", "openrouter_id": "beta/mid", "quality": 3, "strengths": ["coding"]},
+    {"id": "beta/large", "access": "openrouter", "quality": 4},
+    {"id": "top", "provider": "gamma", "access": "direct", "quality": 5, "capabilities": ["tools", "vision", "json"], "context_window": 500000, "fallback_pricing": {"input_per_mtok": 10, "output_per_mtok": 50}}
+  ]
+}
