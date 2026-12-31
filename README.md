@@ -1,4 +1,4 @@
-# model-picker
+# Model Picker
 
 **Helps an AI agent choose which AI model to use, so you get good results without overpaying.**
 
@@ -501,7 +501,7 @@ version). Import the framework inside the function so it stays optional, build o
 
 # License
 
-`model-picker` is an open source project from KOI AI Inc., licensed under the
+Model Picker is an open source project from KOI AI Inc., licensed under the
 [Apache License, Version 2.0](LICENSE). Copyright 2026 KOI AI Inc.
 
 In short: you may use, modify and distribute it, including in commercial products, provided you
