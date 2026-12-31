@@ -21,6 +21,9 @@ picker.pick(goal="Support bot", task="Debug the failing unit tests in billing").
 # -> a stronger model     (harder job)
 ```
 
+> **An open source project from [KOI AI Inc.](https://github.com/KOI-AI-Inc)**, released under the
+> [Apache License 2.0](LICENSE). You are free to use, change and share it, including commercially.
+
 It only **recommends** a model. It never calls the model for you and never sits between your
 agent and the model.
 
@@ -38,6 +41,7 @@ agent and the model.
 - [How a pick is made](#how-a-pick-is-made)
 - [Troubleshooting](#troubleshooting)
 - [Developer documentation](#developer-documentation)
+- [License](#license)
 
 ---
 
@@ -492,3 +496,17 @@ version). Import the framework inside the function so it stays optional, build o
   LangChain, CrewAI and ADK model objects, without sending a request.
 - **Cost is an estimate for one call** of the size you gave (default 2,000 tokens in, 1,000 out),
   not a bill.
+
+---
+
+# License
+
+`model-picker` is an open source project from KOI AI Inc., licensed under the
+[Apache License, Version 2.0](LICENSE). Copyright 2026 KOI AI Inc.
+
+In short: you may use, modify and distribute it, including in commercial products, provided you
+keep the license and copyright notices ([LICENSE](LICENSE) and [NOTICE](NOTICE)) and say what you
+changed. It comes with no warranty. The license text is the authority; this summary is not legal advice.
+
+Contributions are welcome. Unless you state otherwise, anything you submit for inclusion is
+licensed under the same terms.
